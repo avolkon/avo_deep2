@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import os
 import shutil
@@ -63,6 +64,12 @@ def _find_kaggle_csv() -> Path | None:
     )
 
 
+def _csv_record_count(path: Path) -> int:
+    """Число записей в CSV (поля с переносами в кавычках — одна строка)."""
+    with path.open(encoding="utf-8", errors="replace", newline="") as handle:
+        return sum(1 for _ in csv.reader(handle)) - 1
+
+
 def _assert_kaggle_release(path: Path) -> None:
     """Проверить релиз Kaggle по SHA-256 и числу строк."""
     digest = _sha256_file(path)
@@ -72,7 +79,7 @@ def _assert_kaggle_release(path: Path) -> None:
             f"ожидали префикс {config.KAGGLE_SHA256_PREFIX[:16]}…, "
             f"получено {digest[:16]}…"
         )
-    rows = sum(1 for _ in path.open(encoding="utf-8", errors="ignore")) - 1
+    rows = _csv_record_count(path)
     if abs(rows - config.KAGGLE_ROW_COUNT) > 5:
         raise ValueError(
             f"Ожидали ~{config.KAGGLE_ROW_COUNT} строк, в файле {rows}"

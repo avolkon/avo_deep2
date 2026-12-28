@@ -4,6 +4,7 @@
 
 IMPORTS_AND_CONFIG = r'''
 # @title §1.1: Импорты, seed и конфигурация
+import csv
 import hashlib
 import os
 import re
@@ -81,6 +82,12 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def csv_record_count(path):
+    """Число записей CSV; переносы внутри кавычек не разбивают строку."""
+    with open(path, encoding="utf-8", errors="replace", newline="") as handle:
+        return sum(1 for _ in csv.reader(handle)) - 1
+
+
 def assert_kaggle_release(path):
     """Проверить, что это полная таблица Kaggle (не урезанное зеркало)."""
     digest = sha256_file(path)
@@ -89,7 +96,7 @@ def assert_kaggle_release(path):
             "SHA-256 не совпадает с релизом Kaggle "
             f"(ожидаем префикс {KAGGLE_SHA256_PREFIX}…, получено {digest[:16]}…)"
         )
-    rows = sum(1 for _ in open(path, encoding="utf-8", errors="ignore")) - 1
+    rows = csv_record_count(path)
     if abs(rows - KAGGLE_ROW_COUNT) > 5:
         raise ValueError(
             f"Ожидали ~{KAGGLE_ROW_COUNT} строк, в файле {rows}"
