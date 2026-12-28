@@ -9,6 +9,10 @@ DATASET_REF = "maksimpotorochin/movie-plots-from-wikipedia-in-russian"
 DATASET_VERSION = 7
 DATA_FILE = "films_data.csv"
 KAGGLE_INPUT_DIR = "/kaggle/input"
+KAGGLE_ROW_COUNT = 45812
+KAGGLE_SHA256_PREFIX = (
+    "b74c9e20a057dc436693dc044674564ba51c04d7465662"
+)
 COLUMNS = ("title", "type", "genre", "imdb_rating", "summary", "plot")
 TARGET = "imdb_rating"
 TEXT_COLUMN = "plot"
@@ -36,7 +40,7 @@ UNK_ID = 1
 EMBEDDING_DIM = 128
 HIDDEN_DIM = 128
 DROPOUT = 0.3
-LEARNING_RATE = 1e-3
+LEARNING_RATE = 2e-4
 BATCH_SIZE = 64
 MAX_EPOCHS = 8
-PATIENCE = 2
+PATIENCE = 3

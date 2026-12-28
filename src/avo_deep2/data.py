@@ -33,9 +33,6 @@ def get_kaggle_token() -> str | None:
     token = os.environ.get(name, "").strip()
     if token:
         return token
-  # Плейсхолдер в конфиге не используем как значение.
-    if config.KAGGLE_TOKEN_PLACEHOLDER.strip():
-        return None
     return None
 
 
@@ -44,7 +41,11 @@ def _find_kaggle_csv() -> Path | None:
     root = Path(config.KAGGLE_INPUT_DIR)
     if not root.is_dir():
         return None
-    matches = list(root.rglob(config.DATA_FILE))
+    by_real: dict[str, Path] = {}
+    for path in root.rglob(config.DATA_FILE):
+        if path.is_file():
+            by_real[os.path.realpath(path)] = path
+    matches = list(by_real.values())
     if not matches:
         return None
     if len(matches) == 1:
@@ -60,6 +61,22 @@ def _find_kaggle_csv() -> Path | None:
         "Найдено несколько файлов films_data.csv; уточните датасет:\n"
         f"{paths}"
     )
+
+
+def _assert_kaggle_release(path: Path) -> None:
+    """Проверить релиз Kaggle по SHA-256 и числу строк."""
+    digest = _sha256_file(path)
+    if not digest.startswith(config.KAGGLE_SHA256_PREFIX):
+        raise ValueError(
+            "SHA-256 не совпадает с релизом Kaggle: "
+            f"ожидали префикс {config.KAGGLE_SHA256_PREFIX[:16]}…, "
+            f"получено {digest[:16]}…"
+        )
+    rows = sum(1 for _ in path.open(encoding="utf-8", errors="ignore")) - 1
+    if abs(rows - config.KAGGLE_ROW_COUNT) > 5:
+        raise ValueError(
+            f"Ожидали ~{config.KAGGLE_ROW_COUNT} строк, в файле {rows}"
+        )
 
 
 def _download_kaggle_dataset(dest_dir: Path) -> Path:
@@ -97,9 +114,11 @@ def _download_kaggle_dataset(dest_dir: Path) -> Path:
             )
             target = dest_dir / config.DATA_FILE
             if target.is_file():
+                _assert_kaggle_release(target)
                 return target
             nested = list(dest_dir.rglob(config.DATA_FILE))
             if nested:
+                _assert_kaggle_release(nested[0])
                 return nested[0]
             raise FileNotFoundError(
                 f"После скачивания нет файла {config.DATA_FILE}"
@@ -158,20 +177,18 @@ def resolve_data(local_path: str | None = None) -> Path:
             return path.resolve()
     found = _find_kaggle_csv()
     if found is not None:
+        _assert_kaggle_release(found)
         return found.resolve()
-    if local_path:
-        path = Path(local_path)
-        if path.is_file():
-            return path.resolve()
     cache = Path(tempfile.gettempdir()) / "avo_deep2_data_cache"
     cached = cache / config.DATA_FILE
-    if cached.is_file() and cached.stat().st_size > 1_000_000:
-        return cached.resolve()
-    try:
-        return _download_kaggle_dataset(cache)
-    except RuntimeError:
-        path = _download_hf_mirror(cache)
-        return path.resolve()
+    if cached.is_file():
+        try:
+            _assert_kaggle_release(cached)
+        except ValueError:
+            cached.unlink(missing_ok=True)
+        else:
+            return cached.resolve()
+    return _download_kaggle_dataset(cache).resolve()
 
 
 def load_data(path: Path) -> pd.DataFrame:

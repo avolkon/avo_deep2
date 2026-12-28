@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 from torch import nn
-from torch.nn.utils.rnn import pack_padded_sequence
+from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from avo_deep2 import config
 
@@ -65,10 +65,13 @@ class RecurrentRegressor(nn.Module):
             batch_first=True,
             enforce_sorted=False,
         )
-        _, hidden = self.gru(packed)
-        if self.bidirectional:
-            hidden = torch.cat([hidden[-2], hidden[-1]], dim=1)
-        else:
-            hidden = hidden[-1]
-        hidden = self.dropout(hidden)
-        return self.head(hidden).squeeze(1)
+        packed_out, _ = self.gru(packed)
+        out, _ = pad_packed_sequence(packed_out, batch_first=True)
+        idx = torch.arange(out.size(1), device=out.device).unsqueeze(0)
+        mask = idx < lengths.unsqueeze(1).to(out.device)
+        masked = out * mask.unsqueeze(-1).float()
+        pooled = masked.sum(dim=1) / lengths.clamp(min=1).unsqueeze(
+            1
+        ).float().to(out.device)
+        pooled = self.dropout(pooled)
+        return self.head(pooled).squeeze(1)

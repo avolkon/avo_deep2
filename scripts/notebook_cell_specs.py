@@ -26,7 +26,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.model_selection import GroupShuffleSplit
 from sklearn.pipeline import Pipeline
 from torch import nn
-from torch.nn.utils.rnn import pack_padded_sequence
+from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 from torch.utils.data import DataLoader, Dataset
 
 warnings.filterwarnings("ignore")
@@ -46,6 +46,11 @@ COLUMNS = (
 PAD_ID, UNK_ID = 0, 1
 VOCAB_SIZE = 30000
 MIN_FREQ = 2
+RNN_MIN_FREQ = 3
+EMB_DIM = 128
+HID_DIM = 128
+KAGGLE_ROW_COUNT = 45812
+KAGGLE_SHA256_PREFIX = "b74c9e20a057dc436693dc044674564ba51c04d7465662"
 
 # --- МЕСТО ДЛЯ ТОКЕНА KAGGLE (запасная загрузка) ---
 KAGGLE_TOKEN_NAME = "KAGGLE_API_TOKEN"
@@ -57,7 +62,8 @@ USE_GPU = torch.cuda.is_available()
 MAX_LEN = 256 if USE_GPU else 128
 TFIDF_MAX_FEATURES = 100_000 if USE_GPU else 50_000
 RNN_BATCH = 64 if USE_GPU else 128
-RNN_MAX_EPOCHS = 8 if USE_GPU else 2
+RNN_MAX_EPOCHS = 8 if USE_GPU else 3
+RNN_PATIENCE = 3
 print("Устройство:", DEVICE)
 print("RNN будет обучаться на",
       "полном train" if USE_GPU else "подвыборке train (CPU)")
@@ -75,11 +81,23 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def assert_kaggle_release(path):
+    """Проверить, что это полная таблица Kaggle (не урезанное зеркало)."""
+    digest = sha256_file(path)
+    if not digest.startswith(KAGGLE_SHA256_PREFIX):
+        raise ValueError(
+            "SHA-256 не совпадает с релизом Kaggle "
+            f"(ожидаем префикс {KAGGLE_SHA256_PREFIX}…, получено {digest[:16]}…)"
+        )
+    rows = sum(1 for _ in open(path, encoding="utf-8", errors="ignore")) - 1
+    if abs(rows - KAGGLE_ROW_COUNT) > 5:
+        raise ValueError(
+            f"Ожидали ~{KAGGLE_ROW_COUNT} строк, в файле {rows}"
+        )
+
+
 def resolve_csv_path():
-    """Поиск данных: Kaggle input, локально, HF, Kaggle API."""
-    local = Path("data") / DATA_FILE
-    if local.is_file() and local.stat().st_size > 1_000_000:
-        return local, "local"
+    """Kaggle input (realpath) или тот же датасет через Kaggle API."""
     kaggle_root = Path("/kaggle/input")
     if kaggle_root.is_dir():
         found = list(kaggle_root.rglob(DATA_FILE))
@@ -89,6 +107,7 @@ def resolve_csv_path():
                 by_real[os.path.realpath(path)] = path
         candidates = list(by_real.values())
         if len(candidates) == 1:
+            assert_kaggle_release(candidates[0])
             return candidates[0], "kaggle_input"
         if len(candidates) > 1:
             pref = [
@@ -96,48 +115,48 @@ def resolve_csv_path():
                 if "movie-plots-from-wikipedia-in-russian" in str(p)
             ]
             if len(pref) == 1:
+                assert_kaggle_release(pref[0])
                 return pref[0], "kaggle_input"
             raise FileNotFoundError(
                 "Несколько films_data.csv, уточните датасет: "
                 + ", ".join(str(p) for p in candidates)
             )
     cache = Path(tempfile.gettempdir()) / "avo_deep2_cache" / DATA_FILE
-    if cache.is_file() and cache.stat().st_size > 1_000_000:
-        return cache, "cache"
-    try:
-        from huggingface_hub import hf_hub_download
-        import pandas as _pd
-        parts = []
-        for split in ("train", "validation", "test"):
-            pth = hf_hub_download(
-                repo_id="B1KO1L/movie-plots-from-wikipedia-in-russian",
-                filename=f"data/{split}-00000-of-00001.parquet",
-                repo_type="dataset",
-            )
-            parts.append(_pd.read_parquet(pth))
-        frame = _pd.concat(parts, ignore_index=True)
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        frame.to_csv(cache, index=False)
-        return cache, "huggingface_mirror"
-    except Exception:
-        pass
     token = os.environ.get(KAGGLE_TOKEN_NAME, "").strip()
-    if not token:
-        raise RuntimeError(
-            "Нет films_data.csv. Подключите датасет на Kaggle или "
-            f"задайте {KAGGLE_TOKEN_NAME}."
-        )
-    dest = cache.parent
-    dest.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env[KAGGLE_TOKEN_NAME] = token
-    cmd = [
-        "kaggle", "datasets", "download",
-        "maksimpotorochin/movie-plots-from-wikipedia-in-russian/7",
-        "-p", str(dest), "--unzip",
-    ]
-    subprocess.run(cmd, check=True, env=env)
-    return cache, "kaggle_api"
+    if token:
+        dest = cache.parent
+        dest.mkdir(parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env[KAGGLE_TOKEN_NAME] = token
+        cmd = [
+            "kaggle", "datasets", "download",
+            "maksimpotorochin/movie-plots-from-wikipedia-in-russian",
+            "-p", str(dest), "--unzip",
+        ]
+        subprocess.run(cmd, check=True, env=env)
+        candidate = dest / DATA_FILE
+        if not candidate.is_file():
+            found = list(dest.rglob(DATA_FILE))
+            if len(found) != 1:
+                raise FileNotFoundError("После API-загрузки films_data.csv не найден")
+            candidate = found[0]
+        assert_kaggle_release(candidate)
+        return candidate, "kaggle_api"
+    if cache.is_file():
+        try:
+            assert_kaggle_release(cache)
+        except ValueError:
+            cache.unlink(missing_ok=True)
+        else:
+            return cache, "kaggle_api_cache"
+    local = Path("data") / DATA_FILE
+    if local.is_file():
+        assert_kaggle_release(local)
+        return local, "local_verified"
+    raise RuntimeError(
+        "Подключите датасет на Kaggle (/kaggle/input) или задайте "
+        f"{KAGGLE_TOKEN_NAME} для скачивания того же файла."
+    )
 
 csv_path, data_source = resolve_csv_path()
 df_raw = pd.read_csv(csv_path)
@@ -153,7 +172,7 @@ display(meta)
 '''
 
 EDA_OVERVIEW = r'''
-# @title §1.1: Обзор размера и типов
+# @title §3.1: Обзор размера и типов
 overview = pd.DataFrame({
     "показатель": ["строк", "столбцов"],
     "значение": [len(df_raw), len(df_raw.columns)],
@@ -164,7 +183,7 @@ print("Первые названия:", df_raw["title"].head(3).tolist())
 '''
 
 EDA_MISSING = r'''
-# @title §1.1: Пропуски и дубликаты
+# @title §3.2: Пропуски и дубликаты
 miss = df_raw.isna().sum().reset_index()
 miss.columns = ["столбец", "пропуски"]
 miss["доля_%"] = (miss["пропуски"] / len(df_raw) * 100).round(2)
@@ -181,7 +200,7 @@ display(dup)
 '''
 
 EDA_TARGET = r'''
-# @title §1.1: Распределение imdb_rating
+# @title §3.3: Распределение imdb_rating
 ratings = pd.to_numeric(df_raw[TARGET], errors="coerce")
 print(ratings.describe().round(3))
 zeros = int((ratings == 0).sum())
@@ -195,7 +214,7 @@ plt.show()
 '''
 
 EDA_TEXT_TYPE = r'''
-# @title §1.1: Длина сюжетов, type и genre
+# @title §3.4: Длина сюжетов, type и genre
 WORD_RE = re.compile(r"[\w\d]+", flags=re.UNICODE)
 
 
@@ -221,7 +240,7 @@ display(top_genres.to_frame("частота"))
 '''
 
 CLEAN = r'''
-# @title §1.2: Очистка пропусков
+# @title §4.1: Очистка пропусков
 clean_log = []
 work = df_raw.copy()
 clean_log.append(("исходные строки", len(work)))
@@ -243,7 +262,7 @@ df = work
 '''
 
 SPLIT = r'''
-# @title §1.2: Групповое разбиение train / val / test
+# @title §4.2: Групповое разбиение train / val / test
 def norm_key(val):
     t = str(val or "").strip().lower()
     return re.sub(r"\s+", " ", t)
@@ -327,19 +346,20 @@ print("Разбиение выполнено до обучения TF-IDF и с�
 '''
 
 PREPROCESS_DEMO = r'''
-# @title §2.1: Нормализация и токенизация (пример)
+# @title §5.1: Нормализация и токенизация (пример)
 sample = df[TEXT_COL].iloc[0]
 print("Фрагмент исходного plot:", str(sample)[:120], "...")
 print("Токены (первые 15):", tokenize(sample)[:15])
 '''
 
 VOCAB = r'''
-# @title §3.1: Словарь по train
+# @title §6.1: Словарь по train
 class Vocabulary:
   """Словарь: только train, PAD=0, UNK=1."""
 
-  def __init__(self):
+  def __init__(self, min_freq=MIN_FREQ):
     self.word2idx = {}
+    self.min_freq = min_freq
 
   @property
   def size(self):
@@ -351,7 +371,7 @@ class Vocabulary:
       for tok in tokenize(text):
         freq[tok] = freq.get(tok, 0) + 1
     items = [
-      (w, c) for w, c in freq.items() if c >= MIN_FREQ
+      (w, c) for w, c in freq.items() if c >= self.min_freq
     ]
     items.sort(key=lambda x: (-x[1], x[0]))
     items = items[:VOCAB_SIZE]
@@ -380,7 +400,7 @@ print("Пример UNK-кодирования:", unk_demo)
 '''
 
 M0 = r'''
-# @title §5.1: Baseline M0 (константный прогноз)
+# @title §7.1: Baseline M0 (константный прогноз)
 y_tr = train[TARGET].to_numpy(dtype=float)
 y_va = val[TARGET].to_numpy(dtype=float)
 y_te = test[TARGET].to_numpy(dtype=float)
@@ -402,7 +422,7 @@ for name, strat in (("M0_mean", "mean"), ("M0_median", "median")):
 '''
 
 M1 = r'''
-# @title §5.1: Baseline M1 (TF-IDF по plot + Ridge)
+# @title §7.2: Baseline M1 (TF-IDF по plot + Ridge)
 alphas = (0.1, 1.0, 10.0)
 best_m1, best_m1_alpha, m1_pipe = None, None, None
 for alpha in alphas:
@@ -424,7 +444,7 @@ m1_results = {"M1_tfidf_plot": {**best_m1, "pipe": m1_pipe}}
 '''
 
 M2 = r'''
-# @title §5.1: Baseline M2 (plot + type/genre, Ridge)
+# @title §7.3: Baseline M2 (plot + type/genre, Ridge)
 def meta_text(frame):
     return (
         frame["type"].fillna("").astype(str)
@@ -457,7 +477,7 @@ print("Лучший M2 alpha:", best_m2_alpha)
 '''
 
 BASELINE_TABLE = r'''
-# @title §5.2: Сводка baseline на validation
+# @title §7.4: Сводка baseline на validation
 rows = []
 for name, pack in m0_results.items():
     rows.append({"model": name, "mae": pack["mae"], "mse": pack["mse"]})
@@ -478,7 +498,7 @@ display(baseline_val)
 EMBED_MD_PLACEHOLDER = None  # markdown only in builder
 
 RNN_SETUP = r'''
-# @title §4.1: Обучаемые эмбеддинги и подготовка последовательностей
+# @title §8.1: Обучаемые эмбеддинги и подготовка последовательностей
 if USE_GPU:
     rnn_train = train
     print("RNN: полный train, строк:", len(rnn_train))
@@ -492,7 +512,9 @@ else:
         len(train),
         "(val/test без изменений)",
     )
-vocab_rnn = Vocabulary().fit(rnn_train[TEXT_COL].astype(str).tolist())
+vocab_rnn = Vocabulary(min_freq=RNN_MIN_FREQ).fit(
+    rnn_train[TEXT_COL].astype(str).tolist(),
+)
 y_mean = float(rnn_train[TARGET].mean())
 y_std = float(rnn_train[TARGET].std()) or 1.0
 print("vocab_size=", vocab_rnn.size, "embedding_dim=128")
@@ -501,7 +523,7 @@ print("vocab_size=", vocab_rnn.size, "embedding_dim=128")
 
 # Continue in part 2 - RNN classes and training
 RNN_MODEL_CODE = r'''
-# @title §6.1: Архитектура GRU / BiGRU (PyTorch)
+# @title §9.1: Архитектура GRU / BiGRU (PyTorch)
 class SeqDataset(Dataset):
   def __init__(self, texts, targets, vocabulary):
     self.targets = torch.tensor(targets, dtype=torch.float32)
@@ -526,17 +548,17 @@ def collate_batch(batch):
 
 
 class RnnRegressor(nn.Module):
-  """Embedding + GRU + линейный выход."""
+  """Embedding + GRU + mean-pooling по маске (без PAD)."""
 
   def __init__(self, vocab_size, bidirectional=False):
     super().__init__()
     self.bi = bidirectional
-    self.emb = nn.Embedding(vocab_size, 128, padding_idx=PAD_ID)
+    self.emb = nn.Embedding(vocab_size, EMB_DIM, padding_idx=PAD_ID)
     self.gru = nn.GRU(
-        128, 128, batch_first=True, bidirectional=bidirectional,
+        EMB_DIM, HID_DIM, batch_first=True, bidirectional=bidirectional,
     )
-    out_dim = 256 if bidirectional else 128
-    self.drop = nn.Dropout(0.3)
+    out_dim = HID_DIM * (2 if bidirectional else 1)
+    self.drop = nn.Dropout(0.25)
     self.fc = nn.Linear(out_dim, 1)
 
   def forward(self, tokens, lengths):
@@ -545,17 +567,39 @@ class RnnRegressor(nn.Module):
         emb, lengths.clamp(min=1).cpu(),
         batch_first=True, enforce_sorted=False,
     )
-    _, hidden = self.gru(packed)
-    if self.bi:
-      hidden = torch.cat([hidden[-2], hidden[-1]], dim=1)
-    else:
-      hidden = hidden[-1]
-    return self.fc(self.drop(hidden)).squeeze(1)
+    packed_out, _ = self.gru(packed)
+    out, _ = pad_packed_sequence(packed_out, batch_first=True)
+    idx = torch.arange(out.size(1), device=out.device).unsqueeze(0)
+    mask = idx < lengths.unsqueeze(1).to(out.device)
+    masked = out * mask.unsqueeze(-1).float()
+    pooled = masked.sum(dim=1) / lengths.clamp(min=1).unsqueeze(
+        1
+    ).float().to(out.device)
+    return self.fc(self.drop(pooled)).squeeze(1)
+
+
+def predict_loader(model, loader):
+  model.eval()
+  preds, true = [], []
+  with torch.no_grad():
+    for tok, ln, yb in loader:
+      tok, ln = tok.to(DEVICE), ln.to(DEVICE)
+      raw = model(tok, ln).cpu().numpy()
+      preds.append(raw * y_std + y_mean)
+      true.append(yb.numpy())
+  pred = np.concatenate(preds)
+  true_a = np.concatenate(true)
+  return reg_metrics(true_a, pred)
 
 
 def train_rnn(model, tr_frame, va_frame, label):
-  opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
   crit = nn.MSELoss()
+  opt = torch.optim.AdamW(
+      model.parameters(), lr=2e-4, weight_decay=1e-4,
+  )
+  sched = torch.optim.lr_scheduler.ReduceLROnPlateau(
+      opt, mode="min", factor=0.5, patience=1, min_lr=1e-5,
+  )
   y_sub = tr_frame[TARGET].to_numpy(dtype=float)
   tr_ds = SeqDataset(
       tr_frame[TEXT_COL].astype(str).tolist(), y_sub, vocab_rnn,
@@ -571,32 +615,21 @@ def train_rnn(model, tr_frame, va_frame, label):
   best_state = None
   wait = 0
   history = []
-  max_epochs = RNN_MAX_EPOCHS
-  patience = 1 if not USE_GPU else 2
-  for epoch in range(max_epochs):
+  for epoch in range(RNN_MAX_EPOCHS):
     model.train()
     losses = []
     for tok, ln, yb in tr_ld:
       tok, ln = tok.to(DEVICE), ln.to(DEVICE)
       ys = ((yb - y_mean) / y_std).to(DEVICE)
-      opt.zero_grad()
+      opt.zero_grad(set_to_none=True)
       pred = model(tok, ln)
       loss = crit(pred, ys)
       loss.backward()
       nn.utils.clip_grad_norm_(model.parameters(), 1.0)
       opt.step()
       losses.append(float(loss.item()))
-    model.eval()
-    preds, true = [], []
-    with torch.no_grad():
-      for tok, ln, yb in va_ld:
-        tok, ln = tok.to(DEVICE), ln.to(DEVICE)
-        out = model(tok, ln).cpu().numpy() * y_std + y_mean
-        preds.append(out)
-        true.append(yb.numpy())
-    pred = np.concatenate(preds)
-    true_a = np.concatenate(true)
-    met = reg_metrics(true_a, pred)
+    met = predict_loader(model, va_ld)
+    sched.step(met["mae"])
     row = {
         "epoch": epoch + 1,
         "train_mse_scaled": float(np.mean(losses)),
@@ -613,14 +646,15 @@ def train_rnn(model, tr_frame, va_frame, label):
       wait = 0
     else:
       wait += 1
-      if wait >= patience:
+      if wait >= RNN_PATIENCE:
         break
   model.load_state_dict(best_state)
+  best_met = predict_loader(model, va_ld)
   hist_df = pd.DataFrame(history)
   n_params = sum(p.numel() for p in model.parameters())
   print(label, "параметров:", n_params, "эпох:", len(hist_df))
   display(hist_df)
-  return model, met, hist_df
+  return model, best_met, hist_df
 
 
 _demo = RnnRegressor(vocab_rnn.size, bidirectional=False)
@@ -631,7 +665,7 @@ print(
 '''
 
 GRU_TRAIN = r'''
-# @title §6.1: Обучение однонаправленной GRU
+# @title §9.2: Обучение однонаправленной GRU
 torch.manual_seed(SEED)
 gru_model = RnnRegressor(vocab_rnn.size, bidirectional=False).to(DEVICE)
 gru_model, gru_val_met, gru_hist = train_rnn(
@@ -641,7 +675,7 @@ print("validation:", gru_val_met)
 '''
 
 BIGRU_TRAIN = r'''
-# @title §6.1: Обучение двунаправленной GRU
+# @title §9.3: Обучение двунаправленной GRU
 torch.manual_seed(SEED)
 bigru_model = RnnRegressor(vocab_rnn.size, bidirectional=True).to(DEVICE)
 bigru_model, bigru_val_met, bigru_hist = train_rnn(
@@ -651,7 +685,7 @@ print("validation:", bigru_val_met)
 '''
 
 COMPARE_VAL = r'''
-# @title §6.2: Сравнение всех моделей на validation
+# @title §10.1: Сравнение всех моделей на validation
 all_val = baseline_val.copy()
 all_val = pd.concat([
     all_val,
@@ -676,7 +710,7 @@ plt.show()
 '''
 
 TEST_EVAL = r'''
-# @title §6.2: Оценка на test (один раз)
+# @title §10.2: Оценка на test (один раз)
 def predict_m0(name):
   return m0_results[name]["model"].predict(np.zeros((len(test), 1)))
 
@@ -725,7 +759,7 @@ display(test_table.round(4))
 '''
 
 ERROR_ANALYSIS = r'''
-# @title §6.2: Интерпретация ошибок (validation, лучший RNN)
+# @title §10.3: Интерпретация ошибок (validation, лучший RNN)
 va_ds = SeqDataset(
     val[TEXT_COL].astype(str).tolist(),
     val[TARGET].to_numpy(dtype=float),
@@ -757,7 +791,7 @@ display(worst.round(3))
 '''
 
 CONCLUSIONS_CODE = r'''
-# @title §7.1: Итоговая таблица и выводы (числа)
+# @title §11.1: Итоговая таблица и выводы (числа)
 summary_final = all_val.merge(
     test_table, on="model", how="left", suffixes=("_val", "_test"),
 )

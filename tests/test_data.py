@@ -48,11 +48,6 @@ def test_download_without_token_raises(tmp_path, monkeypatch):
         "avo_deep2.data.get_kaggle_token",
         lambda: None,
     )
-    monkeypatch.setattr(
-        "avo_deep2.data._download_hf_mirror",
-        lambda dest: (_ for _ in ()).throw(
-            RuntimeError("no mirror")
-        ),
-    )
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
     with pytest.raises(RuntimeError):
         resolve_data(None)

@@ -30,12 +30,12 @@ from notebook_cell_specs import (
     TEST_EVAL,
     VOCAB,
 )
-from notebook_markdown_templates import (
+from notebook_manual_notes import (
     CONCLUSIONS_MD,
     INTRO,
+    NOTES,
     PREPROCESS_MD,
     SECTION_2_PRE,
-    TEMPLATES,
     VECTOR_MD,
 )
 
@@ -62,13 +62,10 @@ def code_cell(body: str, avo_id: str) -> dict:
 
 
 def note_cell(avo_id: str) -> dict:
-    template = TEMPLATES.get(avo_id, lambda _: "")
-    placeholder = template("")
-    return md_cell(
-        placeholder
-        if placeholder
-        else f"*(Заметка `{avo_id}` — заполнится после прогона.)*"
-    )
+    text = NOTES.get(avo_id, "")
+    if not text:
+        text = f"*(Заметка для `{avo_id}` не задана.)*"
+    return md_cell(text)
 
 
 def pair(body: str, avo_id: str) -> list[dict]:
