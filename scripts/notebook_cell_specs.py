@@ -75,6 +75,7 @@ print("RNN: batch=", RNN_BATCH, "max_epochs=", RNN_MAX_EPOCHS)
 LOAD_DATA = r'''
 # @title §2.1: Загрузка films_data.csv
 def sha256_file(path):
+    """Возвращает SHA-256 файла по пути path."""
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
@@ -83,7 +84,7 @@ def sha256_file(path):
 
 
 def csv_record_count(path):
-    """Число записей CSV; переносы внутри кавычек не разбивают строку."""
+    """Число записей CSV (переносы в кавычках не делят запись)."""
     with open(path, encoding="utf-8", errors="replace", newline="") as handle:
         return sum(1 for _ in csv.reader(handle)) - 1
 
@@ -94,7 +95,8 @@ def assert_kaggle_release(path):
     if not digest.startswith(KAGGLE_SHA256_PREFIX):
         raise ValueError(
             "SHA-256 не совпадает с релизом Kaggle "
-            f"(ожидаем префикс {KAGGLE_SHA256_PREFIX}…, получено {digest[:16]}…)"
+            f"(ожидаем префикс {KAGGLE_SHA256_PREFIX}…, "
+            f"получено {digest[:16]}…)"
         )
     rows = csv_record_count(path)
     if abs(rows - KAGGLE_ROW_COUNT) > 5:
@@ -145,7 +147,9 @@ def resolve_csv_path():
         if not candidate.is_file():
             found = list(dest.rglob(DATA_FILE))
             if len(found) != 1:
-                raise FileNotFoundError("После API-загрузки films_data.csv не найден")
+                raise FileNotFoundError(
+                    "После API-загрузки films_data.csv не найден"
+                )
             candidate = found[0]
         assert_kaggle_release(candidate)
         return candidate, "kaggle_api"
@@ -164,6 +168,7 @@ def resolve_csv_path():
         "Подключите датасет на Kaggle (/kaggle/input) или задайте "
         f"{KAGGLE_TOKEN_NAME} для скачивания того же файла."
     )
+
 
 csv_path, data_source = resolve_csv_path()
 df_raw = pd.read_csv(csv_path)
@@ -226,6 +231,7 @@ WORD_RE = re.compile(r"[\w\d]+", flags=re.UNICODE)
 
 
 def tokenize(text):
+    """Разбивает текст на токены слов и цифр в нижнем регистре."""
     norm = unicodedata.normalize("NFKC", str(text or "")).lower()
     return WORD_RE.findall(norm)
 
@@ -271,21 +277,25 @@ df = work
 SPLIT = r'''
 # @title §4.2: Групповое разбиение train / val / test
 def norm_key(val):
+    """Нормализует строку ключа для сравнения plot и title."""
     t = str(val or "").strip().lower()
     return re.sub(r"\s+", " ", t)
 
 
 def make_group_splits(frame):
+    """Строит индексы train/val/test без утечек по plot и title."""
     n = len(frame)
     parent = list(range(n))
 
     def find(x):
+        """Находит корень компоненты в DSU."""
         while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
 
     def union(a, b):
+        """Объединяет две компоненты связности."""
         ra, rb = find(a), find(b)
         if ra != rb:
             parent[rb] = ra
@@ -335,10 +345,13 @@ sizes = pd.DataFrame({
 })
 display(sizes.round(3))
 
+
 def plot_overlap(a, b):
+    """Число одинаковых нормализованных plot в двух выборках."""
     pa = {norm_key(x) for x in a[TEXT_COL] if norm_key(x)}
     pb = {norm_key(x) for x in b[TEXT_COL] if norm_key(x)}
     return len(pa & pb)
+
 
 checks = pd.DataFrame({
     "пара": ["train∩val", "train∩test", "val∩test"],
@@ -362,37 +375,42 @@ print("Токены (первые 15):", tokenize(sample)[:15])
 VOCAB = r'''
 # @title §6.1: Словарь по train
 class Vocabulary:
-  """Словарь: только train, PAD=0, UNK=1."""
+    """Словарь токенов по train: PAD=0, UNK=1."""
 
-  def __init__(self, min_freq=MIN_FREQ):
-    self.word2idx = {}
-    self.min_freq = min_freq
+    def __init__(self, min_freq=MIN_FREQ):
+        """Задаёт порог частоты min_freq для включения слова."""
+        self.word2idx = {}
+        self.min_freq = min_freq
 
-  @property
-  def size(self):
-    return len(self.word2idx) + 2
+    @property
+    def size(self):
+        """Размер словаря с учётом PAD и UNK."""
+        return len(self.word2idx) + 2
 
-  def fit(self, texts):
-    freq = {}
-    for text in texts:
-      for tok in tokenize(text):
-        freq[tok] = freq.get(tok, 0) + 1
-    items = [
-      (w, c) for w, c in freq.items() if c >= self.min_freq
-    ]
-    items.sort(key=lambda x: (-x[1], x[0]))
-    items = items[:VOCAB_SIZE]
-    self.word2idx = {w: i + 2 for i, (w, _) in enumerate(items)}
-    return self
+    def fit(self, texts):
+        """Строит word2idx по списку текстов train."""
+        freq = {}
+        for text in texts:
+            for tok in tokenize(text):
+                freq[tok] = freq.get(tok, 0) + 1
+        items = [
+            (w, c) for w, c in freq.items() if c >= self.min_freq
+        ]
+        items.sort(key=lambda x: (-x[1], x[0]))
+        items = items[:VOCAB_SIZE]
+        self.word2idx = {w: i + 2 for i, (w, _) in enumerate(items)}
+        return self
 
-  def encode(self, texts):
-    out = []
-    for text in texts:
-      ids = [
-        self.word2idx.get(t, UNK_ID) for t in tokenize(text)
-      ][:MAX_LEN]
-      out.append(ids)
-    return out
+    def encode(self, texts):
+        """Кодирует тексты в списки индексов длиной не больше MAX_LEN."""
+        out = []
+        for text in texts:
+            ids = [
+                self.word2idx.get(t, UNK_ID) for t in tokenize(text)
+            ][:MAX_LEN]
+            out.append(ids)
+        return out
+
 
 vocab = Vocabulary().fit(train[TEXT_COL].astype(str).tolist())
 unk_demo = vocab.encode(["слово_которого_нет в словаре"])[0][:5]
@@ -414,10 +432,12 @@ y_te = test[TARGET].to_numpy(dtype=float)
 
 
 def reg_metrics(y_true, y_pred):
-  return {
-    "mae": float(mean_absolute_error(y_true, y_pred)),
-    "mse": float(mean_squared_error(y_true, y_pred)),
-  }
+    """Считает MAE и MSE между истиной и прогнозом."""
+    return {
+        "mae": float(mean_absolute_error(y_true, y_pred)),
+        "mse": float(mean_squared_error(y_true, y_pred)),
+    }
+
 
 m0_results = {}
 for name, strat in (("M0_mean", "mean"), ("M0_median", "median")):
@@ -453,11 +473,13 @@ m1_results = {"M1_tfidf_plot": {**best_m1, "pipe": m1_pipe}}
 M2 = r'''
 # @title §7.3: Baseline M2 (plot + type/genre, Ridge)
 def meta_text(frame):
+    """Склеивает type и genre в одну строку для TF-IDF."""
     return (
         frame["type"].fillna("").astype(str)
         + " "
         + frame["genre"].fillna("").astype(str)
     )
+
 
 tfidf_plot = m1_pipe.named_steps["tfidf"]
 x_tr = tfidf_plot.transform(train[TEXT_COL].astype(str))
@@ -529,139 +551,155 @@ print("vocab_size=", vocab_rnn.size, "embedding_dim=128")
 
 
 # Continue in part 2 - RNN classes and training
-RNN_MODEL_CODE = r'''
-# @title §9.1: Архитектура GRU / BiGRU (PyTorch)
+RNN_DATASET_CODE = r'''
+# @title §9.1: Датасет и архитектура GRU / BiGRU
 class SeqDataset(Dataset):
-  def __init__(self, texts, targets, vocabulary):
-    self.targets = torch.tensor(targets, dtype=torch.float32)
-    self.seqs = vocabulary.encode(texts)
+    """Пары (последовательность токенов, рейтинг) для DataLoader."""
 
-  def __len__(self):
-    return len(self.targets)
+    def __init__(self, texts, targets, vocabulary):
+        """Сохраняет закодированные тексты и целевые рейтинги."""
+        self.targets = torch.tensor(targets, dtype=torch.float32)
+        self.seqs = vocabulary.encode(texts)
 
-  def __getitem__(self, idx):
-    return self.seqs[idx], self.targets[idx]
+    def __len__(self):
+        """Число объектов в датасете."""
+        return len(self.targets)
+
+    def __getitem__(self, idx):
+        """Возвращает последовательность и рейтинг по индексу."""
+        return self.seqs[idx], self.targets[idx]
 
 
 def collate_batch(batch):
-  seqs, ys = zip(*batch)
-  lengths = torch.tensor([len(s) for s in seqs], dtype=torch.long)
-  max_len = int(lengths.max()) if seqs else 0
-  tokens = torch.full((len(seqs), max_len), PAD_ID, dtype=torch.long)
-  for i, seq in enumerate(seqs):
-    if seq:
-      tokens[i, : len(seq)] = torch.tensor(seq, dtype=torch.long)
-  return tokens, lengths, torch.stack(ys)
+    """Собирает батч с паддингом и длинами без сортировки."""
+    seqs, ys = zip(*batch)
+    lengths = torch.tensor([len(s) for s in seqs], dtype=torch.long)
+    max_len = int(lengths.max()) if seqs else 0
+    tokens = torch.full((len(seqs), max_len), PAD_ID, dtype=torch.long)
+    for i, seq in enumerate(seqs):
+        if seq:
+            tokens[i, : len(seq)] = torch.tensor(seq, dtype=torch.long)
+    return tokens, lengths, torch.stack(ys)
 
 
 class RnnRegressor(nn.Module):
-  """Embedding + GRU + mean-pooling по маске (без PAD)."""
+    """Эмбеддинги, GRU и mean-pooling по маске без PAD."""
 
-  def __init__(self, vocab_size, bidirectional=False):
-    super().__init__()
-    self.bi = bidirectional
-    self.emb = nn.Embedding(vocab_size, EMB_DIM, padding_idx=PAD_ID)
-    self.gru = nn.GRU(
-        EMB_DIM, HID_DIM, batch_first=True, bidirectional=bidirectional,
-    )
-    out_dim = HID_DIM * (2 if bidirectional else 1)
-    self.drop = nn.Dropout(0.25)
-    self.fc = nn.Linear(out_dim, 1)
+    def __init__(self, vocab_size, bidirectional=False):
+        """Создаёт GRU-регрессор с заданным размером словаря."""
+        super().__init__()
+        self.bi = bidirectional
+        self.emb = nn.Embedding(vocab_size, EMB_DIM, padding_idx=PAD_ID)
+        self.gru = nn.GRU(
+            EMB_DIM,
+            HID_DIM,
+            batch_first=True,
+            bidirectional=bidirectional,
+        )
+        out_dim = HID_DIM * (2 if bidirectional else 1)
+        self.drop = nn.Dropout(0.25)
+        self.fc = nn.Linear(out_dim, 1)
 
-  def forward(self, tokens, lengths):
-    emb = self.emb(tokens)
-    packed = pack_padded_sequence(
-        emb, lengths.clamp(min=1).cpu(),
-        batch_first=True, enforce_sorted=False,
-    )
-    packed_out, _ = self.gru(packed)
-    out, _ = pad_packed_sequence(packed_out, batch_first=True)
-    idx = torch.arange(out.size(1), device=out.device).unsqueeze(0)
-    mask = idx < lengths.unsqueeze(1).to(out.device)
-    masked = out * mask.unsqueeze(-1).float()
-    pooled = masked.sum(dim=1) / lengths.clamp(min=1).unsqueeze(
-        1
-    ).float().to(out.device)
-    return self.fc(self.drop(pooled)).squeeze(1)
+    def forward(self, tokens, lengths):
+        """Прямой проход: токены и длины -> скалярный прогноз."""
+        emb = self.emb(tokens)
+        packed = pack_padded_sequence(
+            emb,
+            lengths.clamp(min=1).cpu(),
+            batch_first=True,
+            enforce_sorted=False,
+        )
+        packed_out, _ = self.gru(packed)
+        out, _ = pad_packed_sequence(packed_out, batch_first=True)
+        idx = torch.arange(out.size(1), device=out.device).unsqueeze(0)
+        mask = idx < lengths.unsqueeze(1).to(out.device)
+        masked = out * mask.unsqueeze(-1).float()
+        denom = lengths.clamp(min=1).unsqueeze(1).float().to(out.device)
+        pooled = masked.sum(dim=1) / denom
+        return self.fc(self.drop(pooled)).squeeze(1)
+'''
 
-
+RNN_TRAIN_CODE = r'''
+# @title §9.1: Обучение и оценка рекуррентной модели
 def predict_loader(model, loader):
-  model.eval()
-  preds, true = [], []
-  with torch.no_grad():
-    for tok, ln, yb in loader:
-      tok, ln = tok.to(DEVICE), ln.to(DEVICE)
-      raw = model(tok, ln).cpu().numpy()
-      preds.append(raw * y_std + y_mean)
-      true.append(yb.numpy())
-  pred = np.concatenate(preds)
-  true_a = np.concatenate(true)
-  return reg_metrics(true_a, pred)
+    """Прогоняет model по loader, возвращает MAE/MSE в шкале рейтинга."""
+    model.eval()
+    preds, true = [], []
+    with torch.no_grad():
+        for tok, ln, yb in loader:
+            tok, ln = tok.to(DEVICE), ln.to(DEVICE)
+            raw = model(tok, ln).cpu().numpy()
+            preds.append(raw * y_std + y_mean)
+            true.append(yb.numpy())
+    pred = np.concatenate(preds)
+    true_a = np.concatenate(true)
+    return reg_metrics(true_a, pred)
 
 
 def train_rnn(model, tr_frame, va_frame, label):
-  crit = nn.MSELoss()
-  opt = torch.optim.AdamW(
-      model.parameters(), lr=2e-4, weight_decay=1e-4,
-  )
-  sched = torch.optim.lr_scheduler.ReduceLROnPlateau(
-      opt, mode="min", factor=0.5, patience=1, min_lr=1e-5,
-  )
-  y_sub = tr_frame[TARGET].to_numpy(dtype=float)
-  tr_ds = SeqDataset(
-      tr_frame[TEXT_COL].astype(str).tolist(), y_sub, vocab_rnn,
-  )
-  va_ds = SeqDataset(
-      va_frame[TEXT_COL].astype(str).tolist(),
-      va_frame[TARGET].to_numpy(dtype=float),
-      vocab_rnn,
-  )
-  tr_ld = DataLoader(tr_ds, RNN_BATCH, True, collate_fn=collate_batch)
-  va_ld = DataLoader(va_ds, RNN_BATCH, False, collate_fn=collate_batch)
-  best_mae = float("inf")
-  best_state = None
-  wait = 0
-  history = []
-  for epoch in range(RNN_MAX_EPOCHS):
-    model.train()
-    losses = []
-    for tok, ln, yb in tr_ld:
-      tok, ln = tok.to(DEVICE), ln.to(DEVICE)
-      ys = ((yb - y_mean) / y_std).to(DEVICE)
-      opt.zero_grad(set_to_none=True)
-      pred = model(tok, ln)
-      loss = crit(pred, ys)
-      loss.backward()
-      nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-      opt.step()
-      losses.append(float(loss.item()))
-    met = predict_loader(model, va_ld)
-    sched.step(met["mae"])
-    row = {
-        "epoch": epoch + 1,
-        "train_mse_scaled": float(np.mean(losses)),
-        "val_mae": met["mae"],
-        "val_mse": met["mse"],
-    }
-    history.append(row)
-    if met["mae"] < best_mae:
-      best_mae = met["mae"]
-      best_state = {
-          k: v.detach().cpu().clone()
-          for k, v in model.state_dict().items()
-      }
-      wait = 0
-    else:
-      wait += 1
-      if wait >= RNN_PATIENCE:
-        break
-  model.load_state_dict(best_state)
-  best_met = predict_loader(model, va_ld)
-  hist_df = pd.DataFrame(history)
-  n_params = sum(p.numel() for p in model.parameters())
-  print(label, "параметров:", n_params, "эпох:", len(hist_df))
-  display(hist_df)
-  return model, best_met, hist_df
+    """Обучает GRU/BiGRU с ранней остановкой по validation MAE."""
+    crit = nn.MSELoss()
+    opt = torch.optim.AdamW(
+        model.parameters(), lr=2e-4, weight_decay=1e-4,
+    )
+    sched = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        opt, mode="min", factor=0.5, patience=1, min_lr=1e-5,
+    )
+    y_sub = tr_frame[TARGET].to_numpy(dtype=float)
+    tr_ds = SeqDataset(
+        tr_frame[TEXT_COL].astype(str).tolist(), y_sub, vocab_rnn,
+    )
+    va_ds = SeqDataset(
+        va_frame[TEXT_COL].astype(str).tolist(),
+        va_frame[TARGET].to_numpy(dtype=float),
+        vocab_rnn,
+    )
+    tr_ld = DataLoader(tr_ds, RNN_BATCH, True, collate_fn=collate_batch)
+    va_ld = DataLoader(va_ds, RNN_BATCH, False, collate_fn=collate_batch)
+    best_mae = float("inf")
+    best_state = None
+    wait = 0
+    history = []
+    for epoch in range(RNN_MAX_EPOCHS):
+        model.train()
+        losses = []
+        for tok, ln, yb in tr_ld:
+            tok, ln = tok.to(DEVICE), ln.to(DEVICE)
+            ys = ((yb - y_mean) / y_std).to(DEVICE)
+            opt.zero_grad(set_to_none=True)
+            pred = model(tok, ln)
+            loss = crit(pred, ys)
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            losses.append(float(loss.item()))
+        met = predict_loader(model, va_ld)
+        sched.step(met["mae"])
+        row = {
+            "epoch": epoch + 1,
+            "train_mse_scaled": float(np.mean(losses)),
+            "val_mae": met["mae"],
+            "val_mse": met["mse"],
+        }
+        history.append(row)
+        if met["mae"] < best_mae:
+            best_mae = met["mae"]
+            best_state = {
+                k: v.detach().cpu().clone()
+                for k, v in model.state_dict().items()
+            }
+            wait = 0
+        else:
+            wait += 1
+            if wait >= RNN_PATIENCE:
+                break
+    model.load_state_dict(best_state)
+    best_met = predict_loader(model, va_ld)
+    hist_df = pd.DataFrame(history)
+    n_params = sum(p.numel() for p in model.parameters())
+    print(label, "параметров:", n_params, "эпох:", len(hist_df))
+    display(hist_df)
+    return model, best_met, hist_df
 
 
 _demo = RnnRegressor(vocab_rnn.size, bidirectional=False)
@@ -670,6 +708,9 @@ print(
     sum(p.numel() for p in _demo.parameters()),
 )
 '''
+
+# обратная совместимость со старым билдером
+RNN_MODEL_CODE = RNN_DATASET_CODE + "\n" + RNN_TRAIN_CODE
 
 GRU_TRAIN = r'''
 # @title §9.2: Обучение однонаправленной GRU
@@ -705,7 +746,11 @@ display(all_val.round(4))
 best_classic_name = baseline_val.loc[
     baseline_val["mae"].idxmin(), "model"
 ]
-best_rnn_name = "M3_GRU" if gru_val_met["mae"] <= bigru_val_met["mae"] else "M4_BiGRU"
+best_rnn_name = (
+    "M3_GRU"
+    if gru_val_met["mae"] <= bigru_val_met["mae"]
+    else "M4_BiGRU"
+)
 print("Лучший classic:", best_classic_name)
 print("Лучший RNN:", best_rnn_name)
 fig, ax = plt.subplots(figsize=(8, 3))
@@ -719,34 +764,39 @@ plt.show()
 TEST_EVAL = r'''
 # @title §10.2: Оценка на test (один раз)
 def predict_m0(name):
-  return m0_results[name]["model"].predict(np.zeros((len(test), 1)))
+    """Константный прогноз выбранного M0 на test."""
+    return m0_results[name]["model"].predict(np.zeros((len(test), 1)))
 
 
 def predict_m1():
-  return m1_pipe.predict(test[TEXT_COL].astype(str))
+    """Прогноз M1 (TF-IDF plot + Ridge) на test."""
+    return m1_pipe.predict(test[TEXT_COL].astype(str))
 
 
 def predict_m2():
-  tp, tm, ridge = m2_bundle
-  xt = tp.transform(test[TEXT_COL].astype(str))
-  xm = tm.transform(meta_text(test))
-  return ridge.predict(sparse.hstack([xt, xm]))
+    """Прогноз M2 (plot + meta) на test."""
+    tp, tm, ridge = m2_bundle
+    xt = tp.transform(test[TEXT_COL].astype(str))
+    xm = tm.transform(meta_text(test))
+    return ridge.predict(sparse.hstack([xt, xm]))
 
 
 @torch.no_grad()
 def predict_rnn(model):
-  ds = SeqDataset(
-      test[TEXT_COL].astype(str).tolist(),
-      test[TARGET].to_numpy(dtype=float),
-      vocab_rnn,
-  )
-  ld = DataLoader(ds, 64, False, collate_fn=collate_batch)
-  model.eval()
-  preds = []
-  for tok, ln, _ in ld:
-    tok, ln = tok.to(DEVICE), ln.to(DEVICE)
-    preds.append(model(tok, ln).cpu().numpy() * y_std + y_mean)
-  return np.concatenate(preds)
+    """Прогноз лучшей RNN на test в шкале imdb_rating."""
+    ds = SeqDataset(
+        test[TEXT_COL].astype(str).tolist(),
+        test[TARGET].to_numpy(dtype=float),
+        vocab_rnn,
+    )
+    ld = DataLoader(ds, 64, False, collate_fn=collate_batch)
+    model.eval()
+    preds = []
+    for tok, ln, _ in ld:
+        tok, ln = tok.to(DEVICE), ln.to(DEVICE)
+        preds.append(model(tok, ln).cpu().numpy() * y_std + y_mean)
+    return np.concatenate(preds)
+
 
 if best_classic_name.startswith("M0"):
     pred_c = predict_m0(best_classic_name)
@@ -776,9 +826,9 @@ va_ld = DataLoader(va_ds, 64, False, collate_fn=collate_batch)
 rnn_best.eval()
 vp = []
 with torch.no_grad():
-  for tok, ln, _ in va_ld:
-    tok, ln = tok.to(DEVICE), ln.to(DEVICE)
-    vp.append(rnn_best(tok, ln).cpu().numpy() * y_std + y_mean)
+    for tok, ln, _ in va_ld:
+        tok, ln = tok.to(DEVICE), ln.to(DEVICE)
+        vp.append(rnn_best(tok, ln).cpu().numpy() * y_std + y_mean)
 val_analysis = val.copy()
 val_analysis["pred"] = np.concatenate(vp)
 val_analysis["abs_err"] = (
