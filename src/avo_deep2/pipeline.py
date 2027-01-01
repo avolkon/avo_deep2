@@ -118,11 +118,11 @@ def _train_rnn(
     return info
 
 
-def run(local_path: str | None = None, smoke: bool = False) -> dict:
+def run(data_path: str | None = None, smoke: bool = False) -> dict:
     """Выполнить полный конвейер.
 
     Аргументы:
-        local_path: путь к локальной копии данных для разработки.
+        data_path: явный путь к CSV (только для локального прогона CLI).
         smoke: короткая проверка на малой части данных.
 
     Возвращает модели, прогнозы и таблицы результатов.
@@ -131,7 +131,10 @@ def run(local_path: str | None = None, smoke: bool = False) -> dict:
     timings: dict[str, float] = {}
     t0 = time.time()
 
-    path = resolve_data(local_path)
+    if data_path:
+        path = Path(data_path).resolve()
+    else:
+        path = resolve_data()
     df = load_data(path)
     timings["load_seconds"] = time.time() - t0
 

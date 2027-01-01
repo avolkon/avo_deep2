@@ -30,7 +30,7 @@ def main() -> None:
         help="Короткий прогон на подвыборке train",
     )
     args = parser.parse_args()
-    result = run(local_path=args.data, smoke=args.smoke)
+    result = run(data_path=args.data, smoke=args.smoke)
     save_results(result, Path(args.output))
     brief = {
         k: result[k]

@@ -16,33 +16,20 @@ def sha256_file(path):
 
 def resolve_data_path():
     root = Path("/kaggle/input")
-    if root.is_dir():
-        found = list(root.rglob(DATA_FILE))
-        if len(found) == 1:
-            return found[0]
-        pref = [p for p in found if "movie-plots" in str(p)]
-        if len(pref) == 1:
-            return pref[0]
-    cache = Path(tempfile.gettempdir()) / "avo_deep2_cache" / DATA_FILE
-    if cache.is_file() and cache.stat().st_size > 1_000_000:
-        return cache
-    token = os.environ.get(KAGGLE_TOKEN_NAME, "").strip()
-    if not token:
-        raise RuntimeError(
-            "Подключите датасет Kaggle или задайте "
-            f"секрет {KAGGLE_TOKEN_NAME}"
+    if not root.is_dir():
+        raise FileNotFoundError(
+            "Каталог /kaggle/input не найден. Подключите датасет "
+            "maksimpotorochin/movie-plots-from-wikipedia-in-russian."
         )
-    dest = cache.parent
-    dest.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env[KAGGLE_TOKEN_NAME] = token
-    cmd = [
-        "kaggle", "datasets", "download",
-        "maksimpotorochin/movie-plots-from-wikipedia-in-russian/7",
-        "-p", str(dest), "--unzip",
-    ]
-    subprocess.run(cmd, check=True, env=env)
-    return cache
+    found = list(root.rglob(DATA_FILE))
+    if len(found) == 1:
+        return found[0]
+    pref = [p for p in found if "movie-plots" in str(p)]
+    if len(pref) == 1:
+        return pref[0]
+    raise FileNotFoundError(
+        f"В /kaggle/input нет однозначного пути к {DATA_FILE}."
+    )
 
 
 path = resolve_data_path()

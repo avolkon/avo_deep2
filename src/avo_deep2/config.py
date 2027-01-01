@@ -6,7 +6,6 @@
 SEED = 42
 
 DATASET_REF = "maksimpotorochin/movie-plots-from-wikipedia-in-russian"
-DATASET_VERSION = 7
 DATA_FILE = "films_data.csv"
 KAGGLE_INPUT_DIR = "/kaggle/input"
 KAGGLE_ROW_COUNT = 45812
@@ -19,8 +18,6 @@ TEXT_COLUMN = "plot"
 
 # SHA-256 файла будет записан после первой загрузки данных.
 DATA_SHA256 = None
-
-KAGGLE_TOKEN_NAME = "KAGGLE_API_TOKEN"
 
 TEST_SIZE = 0.15
 VAL_SIZE = 0.15

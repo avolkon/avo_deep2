@@ -8,8 +8,6 @@ import csv
 import hashlib
 import os
 import re
-import subprocess
-import tempfile
 import unicodedata
 import warnings
 from pathlib import Path
@@ -52,8 +50,6 @@ EMB_DIM = 128
 HID_DIM = 128
 KAGGLE_ROW_COUNT = 45812
 KAGGLE_SHA256_PREFIX = "b74c9e20a057dc436693dc044674564ba51c04d7465662"
-
-KAGGLE_TOKEN_NAME = "KAGGLE_API_TOKEN"
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 USE_GPU = torch.cuda.is_available()
@@ -103,67 +99,37 @@ def assert_kaggle_release(path):
 
 
 def resolve_csv_path():
-    """Kaggle input (realpath) или тот же датасет через Kaggle API."""
+    """Найти films_data.csv в подключённом датасете Kaggle."""
     kaggle_root = Path("/kaggle/input")
-    if kaggle_root.is_dir():
-        found = list(kaggle_root.rglob(DATA_FILE))
-        by_real = {}
-        for path in found:
-            if path.is_file():
-                by_real[os.path.realpath(path)] = path
-        candidates = list(by_real.values())
-        if len(candidates) == 1:
-            assert_kaggle_release(candidates[0])
-            return candidates[0], "kaggle_input"
-        if len(candidates) > 1:
-            pref = [
-                p for p in candidates
-                if "movie-plots-from-wikipedia-in-russian" in str(p)
-            ]
-            if len(pref) == 1:
-                assert_kaggle_release(pref[0])
-                return pref[0], "kaggle_input"
-            raise FileNotFoundError(
-                "Несколько films_data.csv, уточните датасет: "
-                + ", ".join(str(p) for p in candidates)
-            )
-    cache = Path(tempfile.gettempdir()) / "avo_deep2_cache" / DATA_FILE
-    token = os.environ.get(KAGGLE_TOKEN_NAME, "").strip()
-    if token:
-        dest = cache.parent
-        dest.mkdir(parents=True, exist_ok=True)
-        env = os.environ.copy()
-        env[KAGGLE_TOKEN_NAME] = token
-        cmd = [
-            "kaggle", "datasets", "download",
-            "maksimpotorochin/movie-plots-from-wikipedia-in-russian",
-            "-p", str(dest), "--unzip",
-        ]
-        subprocess.run(cmd, check=True, env=env)
-        candidate = dest / DATA_FILE
-        if not candidate.is_file():
-            found = list(dest.rglob(DATA_FILE))
-            if len(found) != 1:
-                raise FileNotFoundError(
-                    "После API-загрузки films_data.csv не найден"
-                )
-            candidate = found[0]
-        assert_kaggle_release(candidate)
-        return candidate, "kaggle_api"
-    if cache.is_file():
-        try:
-            assert_kaggle_release(cache)
-        except ValueError:
-            cache.unlink(missing_ok=True)
-        else:
-            return cache, "kaggle_api_cache"
-    local = Path("data") / DATA_FILE
-    if local.is_file():
-        assert_kaggle_release(local)
-        return local, "local_verified"
-    raise RuntimeError(
-        "Подключите датасет на Kaggle (/kaggle/input) или задайте "
-        f"{KAGGLE_TOKEN_NAME} для скачивания того же файла."
+    if not kaggle_root.is_dir():
+        raise FileNotFoundError(
+            "Каталог /kaggle/input не найден. Подключите датасет "
+            "maksimpotorochin/movie-plots-from-wikipedia-in-russian."
+        )
+    found = list(kaggle_root.rglob(DATA_FILE))
+    by_real = {}
+    for path in found:
+        if path.is_file():
+            by_real[os.path.realpath(path)] = path
+    candidates = list(by_real.values())
+    if not candidates:
+        raise FileNotFoundError(
+            f"В /kaggle/input нет файла {DATA_FILE}. Подключите датасет "
+            "maksimpotorochin/movie-plots-from-wikipedia-in-russian."
+        )
+    if len(candidates) == 1:
+        assert_kaggle_release(candidates[0])
+        return candidates[0], "kaggle_input"
+    pref = [
+        p for p in candidates
+        if "movie-plots-from-wikipedia-in-russian" in str(p)
+    ]
+    if len(pref) == 1:
+        assert_kaggle_release(pref[0])
+        return pref[0], "kaggle_input"
+    raise FileNotFoundError(
+        "Несколько films_data.csv, уточните датасет: "
+        + ", ".join(str(p) for p in candidates)
     )
 
 

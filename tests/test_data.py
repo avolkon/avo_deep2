@@ -8,16 +8,11 @@ from avo_deep2 import config
 from avo_deep2.data import (
     _assert_kaggle_release,
     _csv_record_count,
+    _find_kaggle_csv,
     _sha256_file,
-    get_kaggle_token,
     load_data,
     resolve_data,
 )
-
-
-def test_get_kaggle_token_from_env(monkeypatch):
-    monkeypatch.setenv(config.KAGGLE_TOKEN_NAME, "secret-token")
-    assert get_kaggle_token() == "secret-token"
 
 
 def test_load_data_schema_and_hash(tmp_path, monkeypatch):
@@ -39,13 +34,6 @@ def test_load_data_schema_and_hash(tmp_path, monkeypatch):
     assert "avo_meta" in df.attrs
 
 
-def test_resolve_local_path():
-    path = Path("data/films_data.csv")
-    if path.is_file():
-        resolved = resolve_data(str(path))
-        assert resolved.is_file()
-
-
 def test_csv_record_count_ignores_newlines_inside_quotes(tmp_path, monkeypatch):
     path = tmp_path / "films_data.csv"
     path.write_text(
@@ -62,15 +50,28 @@ def test_csv_record_count_ignores_newlines_inside_quotes(tmp_path, monkeypatch):
     _assert_kaggle_release(path)
 
 
-def test_download_without_token_raises(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        "avo_deep2.data._find_kaggle_csv",
-        lambda: None,
+def test_resolve_data_without_kaggle_input_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "KAGGLE_INPUT_DIR", str(tmp_path / "missing"))
+    with pytest.raises(FileNotFoundError, match="/kaggle/input"):
+        resolve_data()
+
+
+def test_find_kaggle_csv_deduplicates_by_realpath(tmp_path, monkeypatch):
+    root = tmp_path / "input"
+    ds = root / "datasets" / "movie-plots-from-wikipedia-in-russian"
+    ds.mkdir(parents=True)
+    csv_path = ds / config.DATA_FILE
+    csv_path.write_text(
+        "title,type,genre,imdb_rating,summary,plot\n"
+        '"a","film","драма",7.0,"s","сюжет"\n',
+        encoding="utf-8",
     )
-    monkeypatch.setattr(
-        "avo_deep2.data.get_kaggle_token",
-        lambda: None,
-    )
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
-    with pytest.raises(RuntimeError):
-        resolve_data(None)
+    link = root / "other" / config.DATA_FILE
+    link.parent.mkdir(parents=True)
+    link.symlink_to(csv_path)
+    monkeypatch.setattr(config, "KAGGLE_INPUT_DIR", str(root))
+    digest = _sha256_file(csv_path)
+    monkeypatch.setattr(config, "KAGGLE_SHA256_PREFIX", digest)
+    monkeypatch.setattr(config, "KAGGLE_ROW_COUNT", 1)
+    found = _find_kaggle_csv()
+    assert found == csv_path

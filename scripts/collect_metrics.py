@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from avo_deep2.baselines import fit_baselines, predict_baseline
-from avo_deep2.config import TARGET, TEXT_COLUMN
-from avo_deep2.data import load_data, resolve_data
+from avo_deep2.config import DATA_FILE, TARGET, TEXT_COLUMN
+from avo_deep2.data import load_data
 from avo_deep2.evaluation import analyze_errors, regression_metrics
 from avo_deep2.models import RecurrentRegressor
 from avo_deep2.pipeline import set_seed
@@ -25,7 +25,11 @@ from avo_deep2.train import make_loader, predict, train_model
 
 def main() -> None:
     set_seed(42)
-    path = resolve_data(str(ROOT / "data/films_data.csv"))
+    path = ROOT / "data" / DATA_FILE
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Для локального прогона положите {DATA_FILE} в data/"
+        )
     raw = load_data(path)
     clean = filter_rows(raw)
     splits = make_splits(clean)

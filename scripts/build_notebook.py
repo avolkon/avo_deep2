@@ -50,8 +50,6 @@ def main() -> None:
 import hashlib
 import os
 import re
-import subprocess
-import tempfile
 import unicodedata
 import warnings
 from pathlib import Path
@@ -79,7 +77,6 @@ TARGET = "imdb_rating"
 TEXT_COLUMN = "plot"
 np.random.seed(SEED)
 torch.manual_seed(SEED)
-KAGGLE_TOKEN_NAME = "KAGGLE_API_TOKEN"
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print("device:", device)
 """,
