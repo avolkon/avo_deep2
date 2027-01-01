@@ -53,10 +53,7 @@ HID_DIM = 128
 KAGGLE_ROW_COUNT = 45812
 KAGGLE_SHA256_PREFIX = "b74c9e20a057dc436693dc044674564ba51c04d7465662"
 
-# --- МЕСТО ДЛЯ ТОКЕНА KAGGLE (запасная загрузка) ---
 KAGGLE_TOKEN_NAME = "KAGGLE_API_TOKEN"
-KAGGLE_TOKEN_PLACEHOLDER = ""
-# ------------------------------------------------------
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 USE_GPU = torch.cuda.is_available()

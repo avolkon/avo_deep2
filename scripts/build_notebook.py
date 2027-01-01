@@ -79,10 +79,7 @@ TARGET = "imdb_rating"
 TEXT_COLUMN = "plot"
 np.random.seed(SEED)
 torch.manual_seed(SEED)
-# --- МЕСТО ДЛЯ ТОКЕНА KAGGLE (запасная загрузка) ---
 KAGGLE_TOKEN_NAME = "KAGGLE_API_TOKEN"
-KAGGLE_TOKEN_PLACEHOLDER = ""
-# ------------------------------------------------------
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print("device:", device)
 """,
