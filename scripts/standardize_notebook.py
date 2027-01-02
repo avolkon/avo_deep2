@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Сборка notebooks/avo_deep2.ipynb: md из v6, код из notebook_cell_specs."""
+"""Сборка notebooks/avo_deep2.ipynb: md из v7_final, код из specs."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import json
 import uuid
 from pathlib import Path
 
-REF = Path("/cursor/stores/bot/handoff/avo-deep2_v6_final.ipynb")
+REF = Path("/cursor/stores/bot/handoff/avo-deep2_v7_final.ipynb")
 OUT = Path(__file__).resolve().parents[1] / "notebooks" / "avo_deep2.ipynb"
 SPECS = Path(__file__).resolve().parent / "notebook_cell_specs.py"
 
@@ -32,6 +32,8 @@ CODE_BY_AVO = {
     "m2": _ncs.M2,
     "baseline_table": _ncs.BASELINE_TABLE,
     "embed": _ncs.RNN_SETUP,
+    "rnn_dataset": _ncs.RNN_DATASET_CODE,
+    "rnn_train_fn": _ncs.RNN_TRAIN_CODE,
     "gru": _ncs.GRU_TRAIN,
     "bigru": _ncs.BIGRU_TRAIN,
     "compare_val": _ncs.COMPARE_VAL,
@@ -39,13 +41,6 @@ CODE_BY_AVO = {
     "errors": _ncs.ERROR_ANALYSIS,
     "conclusions": _ncs.CONCLUSIONS_CODE,
 }
-
-MD_RNN_MID = (
-    "### Функции обучения\n\n"
-    "Далее — цикл с ранней остановкой по validation MAE "
-    "и проверочный подсчёт числа параметров GRU."
-)
-
 
 def _lines(source: str) -> list[str]:
     lines = source.strip().splitlines(keepends=True)
@@ -82,13 +77,6 @@ def build() -> dict:
             cells.append(_md_cell("".join(cell["source"])))
             continue
         avo_id = cell.get("metadata", {}).get("avo_id", "")
-        if avo_id == "rnn_arch":
-            cells.append(
-                _code_cell(_ncs.RNN_DATASET_CODE, "rnn_dataset")
-            )
-            cells.append(_md_cell(MD_RNN_MID))
-            cells.append(_code_cell(_ncs.RNN_TRAIN_CODE, "rnn_train_fn"))
-            continue
         body = CODE_BY_AVO.get(avo_id)
         if body is None:
             body = "".join(cell["source"])
